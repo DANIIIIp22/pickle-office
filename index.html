@@ -16,12 +16,76 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="wrap">
+
+<!-- ============ 잠금 화면 (로그인 전에는 이것만 보여요) ============ -->
+<div class="lockwrap" id="lockScreen">
+  <div class="lock-card" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
+    <svg class="lock-art" viewBox="0 0 260 168" role="img" aria-label="크레파스로 그린 귀여운 자물쇠와 크레파스 그림">
+      <g fill="none" stroke="#3E2A1E" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 40 q9 -13 18 0 q9 13 18 0" stroke="#7BC440" stroke-width="3.5"/>
+        <path d="M206 30 q8 -11 16 0 q8 11 16 0" stroke="#6EC6E8" stroke-width="3.5"/>
+        <path d="M28 122 q8 -10 16 0" stroke="#E8503A" stroke-width="3.5"/>
+        <path d="M212 116 q8 -10 16 0" stroke="#FFC93C" stroke-width="3.5"/>
+      </g>
+      <g fill="#FFC93C" stroke="#3E2A1E" stroke-width="4">
+        <path d="M62 24 l4.5 11 11 4.5 -11 4.5 -4.5 11 -4.5 -11 -11 -4.5 11 -4.5 z" stroke-width="3"/>
+      </g>
+      <g fill="#A8E27A" stroke="#3E2A1E" stroke-width="3">
+        <circle cx="52" cy="76" r="6"/>
+        <circle cx="196" cy="66" r="5"/>
+      </g>
+      <!-- 자물쇠 고리 -->
+      <path d="M96 76 v-16 a34 34 0 0 1 68 0 v16" fill="none" stroke="#3E2A1E" stroke-width="11" stroke-linecap="round"/>
+      <path d="M96 76 v-16 a34 34 0 0 1 68 0 v16" fill="none" stroke="#C9C2BC" stroke-width="5" stroke-linecap="round"/>
+      <!-- 자물쇠 몸통 -->
+      <rect x="72" y="74" width="116" height="80" rx="20" fill="#FFC93C" stroke="#3E2A1E" stroke-width="5"/>
+      <rect x="82" y="84" width="96" height="24" rx="10" fill="#FFE07A" stroke="none"/>
+      <!-- 얼굴 -->
+      <ellipse cx="106" cy="116" rx="7" ry="8.5" fill="#3E2A1E"/>
+      <ellipse cx="154" cy="116" rx="7" ry="8.5" fill="#3E2A1E"/>
+      <circle cx="108.5" cy="113" r="2.4" fill="#FFFDF6"/>
+      <circle cx="156.5" cy="113" r="2.4" fill="#FFFDF6"/>
+      <ellipse cx="92" cy="130" rx="8" ry="5" fill="#FF9EA8"/>
+      <ellipse cx="168" cy="130" rx="8" ry="5" fill="#FF9EA8"/>
+      <path d="M118 132 q12 12 24 0" fill="none" stroke="#3E2A1E" stroke-width="4" stroke-linecap="round"/>
+      <path d="M130 96 v12" stroke="#3E2A1E" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="130" cy="92" r="3.5" fill="#3E2A1E" stroke="none"/>
+      <!-- 크레파스 -->
+      <g transform="rotate(16 232 120)">
+        <rect x="222" y="88" width="20" height="62" rx="5" fill="#E8503A" stroke="#3E2A1E" stroke-width="3.5"/>
+        <rect x="222" y="104" width="20" height="10" fill="#FFF3DA" stroke="#3E2A1E" stroke-width="3"/>
+        <path d="M222 88 l10 -16 10 16 z" fill="#E8503A" stroke="#3E2A1E" stroke-width="3.5"/>
+      </g>
+    </svg>
+
+    <h1 id="lockTitle">🔒 다몽이 전용 비서실</h1>
+    <p class="lock-sub" id="lockSub">피클이 문을 지키고 있어요. 열쇠로 열어 주세요!</p>
+
+    <div class="lock-tabs" role="tablist" aria-label="들어가기 방법">
+      <button type="button" class="lock-tab active" id="tabLogin" role="tab" aria-selected="true" aria-controls="lockForm">로그인</button>
+      <button type="button" class="lock-tab" id="tabSignup" role="tab" aria-selected="false" aria-controls="lockForm">처음 비밀번호 설정</button>
+    </div>
+
+    <form class="lock-form" id="lockForm" autocomplete="on" novalidate>
+      <label class="sr" for="lockEmail">이메일</label>
+      <input id="lockEmail" name="email" type="email" placeholder="이메일 입력" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false">
+      <label class="sr" for="lockPassword">비밀번호</label>
+      <input id="lockPassword" name="password" type="password" placeholder="비밀번호 입력" autocomplete="current-password">
+      <p class="lock-hint" id="lockHint" hidden>처음 한 번만 이메일과 사용할 비밀번호를 설정해 주세요!</p>
+      <p class="lock-msg" id="lockMsg" role="status" aria-live="polite" hidden></p>
+      <button type="submit" class="lock-submit" id="lockSubmit">비서실 들어가기</button>
+    </form>
+
+    <p class="lock-foot">이 기기에만 로그인 상태가 저장돼요 · 피클 ㅍ</p>
+  </div>
+</div>
+
+<div class="wrap" id="app" hidden>
 
   <header class="panel head">
     <div class="head-top">
       <div class="logo" aria-hidden="true">ㅍ</div>
-      <div>
+      <div class="head-text">
         <h1>🖍️ 떡잎마을 다몽이 비서실</h1>
         <p class="tag">혼자 쓰는 1인 비서실 · 오늘도 신나게!</p>
       </div>
@@ -29,6 +93,7 @@
     <div class="badges">
       <span class="badge on"><span class="dot" aria-hidden="true"></span>피클 ㅍ 근무 중</span>
       <span class="badge off" id="dbBadge"><span class="dot" aria-hidden="true"></span><span id="dbBadgeText">DB 확인 중…</span></span>
+      <button type="button" class="lock-btn" id="lockBtn" aria-label="비서실 잠그기">🔒 잠금</button>
     </div>
   </header>
 

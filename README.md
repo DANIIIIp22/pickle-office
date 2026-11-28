@@ -3,6 +3,7 @@
 짱구(크레용 신짱) 감성의 **1인 비서실 웹페이지**예요. 크림색 벽과 마루, 삐뚤빼뚤 크레파스 선, 콩콩 뛰는 초록색 `ㅍ` 캐릭터 **피클**이 방 안을 돌아다니며 오늘 할 일을 알려줘요.
 
 - 📋 진행 중인 일 보드 — 피클이 챙기고 있는 일정과 작업 상태
+- 🔒 잠금 화면 — 이메일·비밀번호로만 들어올 수 있어요 (로그인 전에는 방·할 일·메모가 모두 숨겨져요)
 - 🏠 비서실 풍경 — 책상 · 메모 보드 · 간식 코너 · 우체통 존을 누르면 피클이 이동하고 말풍선으로 말을 걸어요
 - 💬 비서실 메모 & 채팅창 — 남긴 메모를 기기에 저장하고, Supabase를 연결하면 피클이 실시간으로 읽고 답장해요
 
@@ -14,9 +15,21 @@
 | --- | --- |
 | `index.html` | 페이지 마크업 |
 | `style.css` | 크레파스풍 스타일 |
-| `app.js` | 방 캐릭터 인터랙션 + 메모/실시간 DB 로직 |
+| `app.js` | 방 캐릭터 인터랙션 + 로그인(잠금 화면) + 메모/실시간 DB 로직 |
 | `config.json` | `supabaseUrl` / `supabaseKey` 설정 |
 | `README.md` | 이 문서 |
+
+## 🔒 잠금 화면 (로그인해야 들어와요)
+
+페이지를 열면 **짱구풍 잠금 카드**만 보여요. 방·할 일 보드·메모는 로그인하기 전까지 숨겨져 있어요.
+
+- **로그인** (기본 탭): 이메일 + 비밀번호 → `POST {supabaseUrl}/auth/v1/token?grant_type=password`
+- **처음 비밀번호 설정**: 이메일 + 비밀번호 → `POST {supabaseUrl}/auth/v1/signup`
+- 로그인하면 `access_token` / `refresh_token` / `expires_at`이 `localStorage`의 `pickle_office_auth`에 저장돼요(이 기기에만).
+- 토큰이 만료되면 `POST {supabaseUrl}/auth/v1/token?grant_type=refresh_token`으로 자동 갱신하고, 그래도 401/403이면 잠금 화면으로 돌아와요.
+- 오른쪽 위 **🔒 잠금** 버튼을 누르면 저장된 로그인을 지우고 잠금 화면으로 돌아가요.
+
+> 이메일 주소는 코드에 넣지 않았어요. 입력창은 비어 있고 `이메일 입력` 안내만 보여요.
 
 ## 실시간 메모 연결 (Supabase)
 
@@ -32,9 +45,9 @@
 `supabaseUrl`/`supabaseKey`가 비어 있으면 메모는 **그 기기의 브라우저(localStorage)**에만 저장되고 화면에 "임시 저장 모드"라고 표시돼요. 값이 있으면 상태 배지가 **🟢 실시간 DB 연결됨**으로 바뀌고, 4초마다 새 메모를 확인해요.
 
 - 읽기: `GET {supabaseUrl}/rest/v1/office_messages?select=id,created_at,sender,body&order=id.asc`
-  헤더 `apikey: <key>`, `Authorization: Bearer <key>`
+  헤더 `apikey: <key>`, `Authorization: Bearer <access_token>`
 - 쓰기(다몽이): `POST {supabaseUrl}/rest/v1/office_messages`
-  헤더 `apikey`, `Authorization: Bearer`, `Content-Type: application/json`, `Prefer: return=representation`
+  헤더 `apikey`, `Authorization: Bearer <access_token>`, `Content-Type: application/json`, `Prefer: return=representation`
   본문 `{"sender":"damongi","body":"메모 내용"}`
 
 ### 테이블
@@ -63,7 +76,7 @@ curl -X POST "https://<project-ref>.supabase.co/rest/v1/office_messages" \
   -d '{"sender":"pickle","body":"확인했어요! 오늘도 화이팅 🖍️"}'
 ```
 
-> ⚠️ 공개 저장소 + 공개 DB예요. publishable key는 프런트엔드에 노출되는 공개 키지만, 테이블 행 정책(RLS)에 따라 누구나 읽고 쓸 수 있어요. 민감한 내용은 메모에 남기지 말고, 필요하면 Supabase RLS 정책으로 접근을 제한해 주세요.
+> 🔒 `office_messages` 테이블은 RLS가 켜져 있고 `anon` 권한이 회수돼 있어요. 로그인한 사용자 토큰이 없으면 읽기도 쓰기도 401로 막혀요. 피클이 답장을 넣을 때도 로그인 토큰(또는 service_role 키)을 사용해요.
 
 ## 로컬에서 보기
 
