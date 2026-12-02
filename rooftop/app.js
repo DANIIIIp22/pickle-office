@@ -31,6 +31,8 @@
     timer: null
   };
 
+  let roomsSig = '', peopleSig = '';
+
   const $ = (id) => document.getElementById(id);
   const el = {
     home: $('homeView'), room: $('roomView'),
@@ -182,7 +184,7 @@
   }
 
   /* ---------- 홈 렌더 ---------- */
-  async function refreshHome() {
+  async function refreshHome(force) {
     const anchor = state.current && state.current.key ? state.current.key : state.cfg.lobbyKey;
     try {
       await checkin({ key: anchor });
@@ -190,15 +192,18 @@
         rpc('rooftop_rooms_list', { p_key: anchor }),
         rpc('rooftop_presence_list', { p_key: anchor })
       ]);
-      if (roomsRes && roomsRes.ok) renderRooms(roomsRes.rooms || []);
-      if (peopleRes && peopleRes.ok) renderPresence(peopleRes.people || []);
+      if (roomsRes && roomsRes.ok) renderRooms(roomsRes.rooms || [], force);
+      if (peopleRes && peopleRes.ok) renderPresence(peopleRes.people || [], force);
     } catch (e) {
       setStatus(false);
     }
   }
 
-  function renderRooms(rooms) {
+  function renderRooms(rooms, force) {
     state.rooms = rooms;
+    const sig = JSON.stringify(rooms);
+    if (!force && sig === roomsSig) return;   // 4초마다 같은 내용으로 다시 그려 탭을 잃지 않도록
+    roomsSig = sig;
     const sorted = rooms.slice().sort((a, b) => {
       if (a.is_lobby !== b.is_lobby) return a.is_lobby ? -1 : 1;
       return new Date(b.last_active) - new Date(a.last_active);
@@ -232,26 +237,23 @@
           ${action}
         </div>`;
     }).join('');
-
-    el.roomList.querySelectorAll('.room').forEach((node) => {
-      node.addEventListener('click', (ev) => {
-        if (ev.target.closest('[data-del]')) return;
-        openRoomById(node.getAttribute('data-room'));
-      });
-    });
-    el.roomList.querySelectorAll('[data-del]').forEach((btn) => {
-      btn.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        armDelete(btn);
-      });
-    });
   }
 
-  function renderPresence(people) {
+  function onRoomListClick(ev) {
+    const del = ev.target.closest('[data-del]');
+    if (del) { ev.stopPropagation(); armDelete(del); return; }
+    const card = ev.target.closest('[data-room]');
+    if (card) openRoomById(card.getAttribute('data-room'));
+  }
+
+  function renderPresence(people, force) {
     state.people = people;
     const now = Date.now();
     const on = people.filter((p) => now - new Date(p.last_seen).getTime() < ONLINE_MS);
     const off = people.filter((p) => now - new Date(p.last_seen).getTime() >= ONLINE_MS);
+    const sig = JSON.stringify(people) + '|' + on.length + '|' + off.length;
+    if (!force && state.presenceOpen && sig === peopleSig) return;
+    peopleSig = sig;
     el.onlineCount.textContent = on.length;
     el.offlineCount.textContent = off.length;
     el.presenceStamp.textContent = '마지막 확인 ' + new Date().toLocaleTimeString('ko-KR', { hour12: false }) + ' · 4초마다 자동';
@@ -291,7 +293,7 @@
   }
 
   async function openRoomById(id) {
-    if (state.current && String(state.current.id) === String(id)) return openRoomView();
+    if (state.current && String(state.current.id) === String(id)) return;
     const room = state.rooms.find((r) => String(r.id) === String(id));
     let key = null;
     if (room && room.is_lobby) key = state.cfg.lobbyKey;
@@ -447,27 +449,32 @@
     }
   }
 
-  let armedBtn = null, armedTimer = null;
+  let armedId = null, armedTimer = null, armedBtnNode = null;
   function armDelete(btn) {
-    if (armedBtn === btn) { doDelete(btn); return; }
-    if (armedBtn) resetArmed();
-    armedBtn = btn;
+    const id = btn.getAttribute('data-del');
+    if (armedId === id) { doDelete(btn); return; }
+    if (armedId) resetArmed();
+    armedId = id;
+    armedBtnNode = btn;
     btn.classList.add('armed');
     btn.textContent = '삭제?';
     armedTimer = setTimeout(resetArmed, 3000);
   }
   function resetArmed() {
-    if (!armedBtn) return;
-    armedBtn.classList.remove('armed');
-    armedBtn.textContent = '🗑️';
-    armedBtn = null;
+    if (armedBtnNode) {
+      armedBtnNode.classList.remove('armed');
+      armedBtnNode.textContent = '🗑️';
+    }
+    armedBtnNode = null;
+    armedId = null;
     clearTimeout(armedTimer);
   }
   async function doDelete(btn) {
     const id = btn.getAttribute('data-del');
     const key = keyForRoomId(id);
     clearTimeout(armedTimer);
-    armedBtn = null;
+    armedId = null;
+    armedBtnNode = null;
     if (!key) { toast('이 방의 입장 키가 없어서 지울 수 없어요.'); return; }
     try {
       const res = await rpc('rooftop_room_delete', { p_key: key });
@@ -572,7 +579,7 @@
     }
     state.current = null;
     window.scrollTo(0, 0);
-    refreshHome();
+    refreshHome(true);
     startPolling();
   }
 
@@ -589,10 +596,11 @@
       state.presenceOpen = !state.presenceOpen;
       el.presenceBody.hidden = !state.presenceOpen;
       el.presenceToggle.setAttribute('aria-expanded', String(state.presenceOpen));
-      if (state.presenceOpen) refreshHome();
+      if (state.presenceOpen) refreshHome(true);
     });
-    el.refreshPresenceBtn.addEventListener('click', (e) => { e.stopPropagation(); refreshHome(); });
-    el.refreshRoomsBtn.addEventListener('click', () => refreshHome());
+    el.refreshPresenceBtn.addEventListener('click', (e) => { e.stopPropagation(); refreshHome(true); });
+    el.refreshRoomsBtn.addEventListener('click', () => refreshHome(true));
+    el.roomList.addEventListener('click', onRoomListClick);
 
     el.typeTags.addEventListener('click', (e) => {
       const btn = e.target.closest('.tag');
