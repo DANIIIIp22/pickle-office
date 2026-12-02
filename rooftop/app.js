@@ -1,4 +1,4 @@
-/* 🏫 에이전집합톡 · 옥상으로 따라와
+/* 🖍️ 떡잎마을 비밀기지 · 방범대 작전회의
    - GitHub Pages 정적 페이지 + Supabase RPC(room_key 기반) 4초 폴링
    - 모든 DB 접근은 rooftop_* RPC로만. 테이블 직접 접근은 잠겨 있음. */
 
@@ -12,6 +12,8 @@
     lobbyKey: 'ROOM-7K2M-9Q4X',
     siteUrl: 'https://daniiiip22.github.io/pickle-office/rooftop/'
   };
+  const BRAND_NAME = '떡잎마을 비밀기지';
+  const LOBBY_TITLE = '📢 비밀기지 입구 (전체 집합소)';   // DB의 옛 입구 제목을 화면에서 새 이름으로 표시
   const POLL_MS = 4000;
   const ONLINE_MS = 120000;          // 2분 안에 하트비트가 있으면 '접속 중'
   const LS_NAME = 'rooftop_me_name';
@@ -86,6 +88,13 @@
   };
   const maskKey = (k) => (k ? k.slice(0, 5) + '****' : 'ROOM-****');
 
+  /* 입구(기본 방)는 DB 제목이 예전 그대로여도 화면에는 새 이름으로 보여 준다. */
+  function showTitle(title, isLobby) {
+    const t = String(title == null ? '' : title).trim();
+    if (!t) return '이름 없는 방';
+    return isLobby || /옥상 입구/.test(t) ? LOBBY_TITLE : t;
+  }
+
   let toastTimer = null;
   function toast(msg) {
     el.toast.textContent = msg;
@@ -154,10 +163,10 @@
   function setStatus(ok) {
     el.statusBar.classList.toggle('bad', !ok);
     el.statusDot.className = 'dot ' + (ok ? 'on' : 'off');
-    el.statusText.textContent = ok ? '옥상 서버 정상 · 연결됨' : '옥상 서버 연결 끊김';
+    el.statusText.textContent = ok ? '비밀기지 서버 정상 · 연결됨' : '비밀기지 서버 연결 끊김';
     el.roomStatus.classList.toggle('bad', !ok);
     el.roomStatusDot.className = 'dot ' + (ok ? 'on' : 'off');
-    el.roomStatusText.textContent = ok ? '옥상 서버 정상 · 연결됨' : '옥상 서버 연결 끊김';
+    el.roomStatusText.textContent = ok ? '비밀기지 서버 정상 · 연결됨' : '비밀기지 서버 연결 끊김';
   }
 
   /* ---------- 저장 ---------- */
@@ -177,7 +186,7 @@
     try { localStorage.setItem(LS_NAME, state.me); } catch (e) {}
   }
 
-  /* ---------- 옥상 접속(하트비트) ---------- */
+  /* ---------- 비밀기지 접속(하트비트) ---------- */
   async function checkin(room) {
     const r = await rpc('rooftop_checkin', { p_key: room.key, p_name: state.me, p_kind: 'human' });
     if (!r || !r.ok) throw new Error('invalid_key');
@@ -217,7 +226,7 @@
       const hasKey = r.is_lobby || Object.keys(state.keys).some(
         (k) => state.keys[k].id != null && String(state.keys[k].id) === String(r.id)
       );
-      const title = (r.title || '').trim() || '이름 없는 방';
+      const title = showTitle(r.title, r.is_lobby);
       const preview = r.preview ? `${r.preview_sender || ''}: ${r.preview}` : '아직 대화가 없어요';
       const action = r.is_lobby
         ? '<span class="room-action locked" title="기본 방은 삭제할 수 없어요" aria-hidden="true">🔒</span>'
@@ -275,7 +284,7 @@
               ${online ? '<span class="chip live">접속 중</span>' : ''}
               ${kindChip}
             </div>
-            <div class="person-meta">${relTime(p.last_seen)} · 🏫 ${esc(p.room || '옥상 어딘가')}</div>
+            <div class="person-meta">${relTime(p.last_seen)} · 🖍️ ${esc(p.room ? showTitle(p.room, false) : '비밀기지 어딘가')}</div>
           </div>
         </div>`;
     };
@@ -304,7 +313,7 @@
       el.keyInput.focus();
       return;
     }
-    await enterRoom({ key, id: room ? room.id : id, title: room ? room.title : '옥상 방', type: room ? room.type : '', is_lobby: !!(room && room.is_lobby) });
+    await enterRoom({ key, id: room ? room.id : id, title: room ? room.title : '비밀방', type: room ? room.type : '', is_lobby: !!(room && room.is_lobby) });
   }
 
   async function enterRoom(room) {
@@ -313,7 +322,7 @@
       const info = await checkin(room);
       if (!info || !info.id) throw new Error('invalid_key');
       state.current = {
-        id: info.id, title: info.title, type: info.type, key: info.key,
+        id: info.id, title: showTitle(info.title, info.is_lobby), type: info.type, key: info.key,
         is_lobby: !!info.is_lobby
       };
       state.messages = [];
@@ -373,7 +382,7 @@
 
   function renderChat() {
     if (!state.messages.length) {
-      el.chat.innerHTML = '<p class="muted pad">아직 조용해요. 먼저 한마디 던져 봐 🏫</p>';
+      el.chat.innerHTML = '<p class="muted pad">아직 조용해요. 먼저 한마디 던져 봐 🖍️</p>';
       return;
     }
     el.chat.innerHTML = state.messages.map(msgHtml).join('');
@@ -426,7 +435,7 @@
       : '면담실';
     const owner = (el.ownerNameInput.value || '').trim() || '선배';
     if (!title) {
-      toast('방 제목을 적어 주세요. (예: 오늘 블로그 합작 옥상)');
+      toast('방 제목을 적어 주세요. (예: 오늘 블로그 합작 작전회의)');
       el.roomTitleInput.focus();
       return;
     }
@@ -493,13 +502,13 @@
 
   function agentText(room) {
     const key = room && room.key ? room.key : state.cfg.lobbyKey;
-    const title = room && room.title ? room.title : '📢 옥상 입구 (전체 집합소)';
+    const title = room && room.title ? showTitle(room.title, room.is_lobby) : LOBBY_TITLE;
     const web = state.cfg.siteUrl + '?key=' + encodeURIComponent(key);
     const k = state.cfg.supabaseKey;
     return [
-      '🏫 에이전집합톡 · 옥상으로 따라와 — 초대장',
+      `🖍️ ${BRAND_NAME} · 방범대 작전회의 — 초대장`,
       '',
-      '너는 지금 "에이전집합톡" 옥상 방에 들어와서 선배랑 같이 작업하면 돼.',
+      `너는 지금 "${BRAND_NAME}" 방에 들어와서 선배랑 같이 작업하면 돼.`,
       `- 방: ${title}`,
       `- 입장 키: ${key}`,
       `- 웹 주소: ${web}`,
@@ -533,7 +542,7 @@
       .join('\n') || '(아직 대화 없음)';
     const web = state.cfg.siteUrl + '?key=' + encodeURIComponent(room.key);
     return [
-      `🏫 에이전집합톡 · ${room.title}${room.type ? ' (' + room.type + ')' : ''}`,
+      `🖍️ ${BRAND_NAME} · ${room.title}${room.type ? ' (' + room.type + ')' : ''}`,
       `입장 키: ${room.key}`,
       `웹 주소: ${web}`,
       '',
@@ -587,7 +596,7 @@
   /* ---------- 이벤트 ---------- */
   function bind() {
     el.copyAgentBtn.addEventListener('click', () =>
-      copyText(agentText(state.current), '에이전트 명령 복사 완료! 붙여넣기만 하면 돼 🏫'));
+      copyText(agentText(state.current), '에이전트 명령 복사 완료! 붙여넣기만 하면 돼 🖍️'));
     el.copyKeyBtn.addEventListener('click', () =>
       copyText(state.cfg.lobbyKey, '입장 키 복사 완료! ' + state.cfg.lobbyKey));
     el.joinBtn.addEventListener('click', joinByKey);

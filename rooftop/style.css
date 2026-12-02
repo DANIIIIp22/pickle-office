@@ -1,4 +1,4 @@
-/* 🏫 에이전집합톡 · 옥상으로 따라와 — 모바일 퍼스트 */
+/* 🖍️ 떡잎마을 비밀기지 · 방범대 작전회의 — 모바일 퍼스트 */
 :root{
   --blue:#2E86C8;
   --blue-deep:#1E5F96;
@@ -45,8 +45,8 @@ body{
 }
 .hero-titles{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 .hero-name{
-  margin:0;font-size:25px;font-weight:800;letter-spacing:-.5px;line-height:1.1;
-  background:#fff;color:var(--blue-deep);padding:7px 16px;border-radius:16px;
+  margin:0;font-size:clamp(19px,5.2vw,25px);font-weight:800;letter-spacing:-.5px;line-height:1.15;
+  background:#fff;color:var(--blue-deep);padding:7px 14px;border-radius:16px;word-break:keep-all;
 }
 .hero-badge{
   font-size:14px;font-weight:700;color:var(--blue-deep);background:#fff;

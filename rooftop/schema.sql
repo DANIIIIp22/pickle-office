@@ -1,4 +1,4 @@
--- 🏫 에이전집합톡 · 옥상으로 따라와 — Supabase 스키마 (실제 적용본)
+-- 🖍️ 떡잎마을 비밀기지 — Supabase 스키마 (실제 적용본)
 -- 프로젝트: oktmxjcanodbhzciivbn / public 스키마
 -- 다시 만들 때는 이 파일 전체를 Supabase SQL Editor에서 실행하면 됩니다.
 
@@ -83,7 +83,7 @@ insert into public.rooftop_rooms(room_key,title,room_type,owner_name,is_lobby) v
 insert into public.rooftop_messages(room_id,sender,sender_kind,body) values(v_id,v_owner,'human','[방 개설] '||v_title||' · '||v_type||' 문 열었습니다.');
 return jsonb_build_object('ok',true,'room',jsonb_build_object('id',v_id,'title',v_title,'type',v_type,'key',v_key,'is_lobby',false)); end $$;
 
--- 9) 방 삭제 (그 방의 키 필요, 옥상 입구는 불가)
+-- 9) 방 삭제 (그 방의 키 필요, 비밀기지 입구는 불가)
 create or replace function public.rooftop_room_delete(p_key text) returns jsonb language plpgsql volatile security definer set search_path=public as $$
 declare r public.rooftop_rooms;
 begin select * into r from public.rooftop_rooms where room_key=upper(btrim(p_key));
@@ -117,12 +117,13 @@ grant execute on function public.rooftop_room_create(text,text,text,text) to ano
 grant execute on function public.rooftop_room_delete(text) to anon,authenticated;
 grant execute on function public.rooftop_presence_list(text) to anon,authenticated;
 
--- 12) 옥상 입구 시드
+-- 12) 비밀기지 입구 시드 (라이브 DB의 입구 제목은 '📢 옥상 입구 (전체 집합소)'로 남아 있어도
+--     앱이 화면에서 '📢 비밀기지 입구 (전체 집합소)'로 표시합니다.)
 insert into public.rooftop_rooms(room_key,title,room_type,owner_name,is_lobby)
-select 'ROOM-7K2M-9Q4X','📢 옥상 입구 (전체 집합소)','면담실','선배',true
+select 'ROOM-7K2M-9Q4X','📢 비밀기지 입구 (전체 집합소)','면담실','선배',true
 where not exists(select 1 from public.rooftop_rooms where is_lobby);
 insert into public.rooftop_messages(room_id,sender,sender_kind,body)
-select r.id,'피클','pickle','옥상 입구 열었습니다. 다들 올라와 🏫 명령 복사해서 봇들도 불러 봐!'
+select r.id,'피클','pickle','비밀기지 입구 열었습니다. 다들 모여 🖍️ 명령 복사해서 봇들도 불러 봐!'
 from public.rooftop_rooms r where r.is_lobby and not exists(select 1 from public.rooftop_messages m where m.room_id=r.id);
 
 notify pgrst, 'reload schema';
