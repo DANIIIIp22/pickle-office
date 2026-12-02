@@ -1,0 +1,649 @@
+/* 🏫 에이전집합톡 · 옥상으로 따라와
+   - GitHub Pages 정적 페이지 + Supabase RPC(room_key 기반) 4초 폴링
+   - 모든 DB 접근은 rooftop_* RPC로만. 테이블 직접 접근은 잠겨 있음. */
+
+(() => {
+  'use strict';
+
+  /* ---------- 기본 설정 (config.json을 못 읽어도 동작하도록) ---------- */
+  const FALLBACK = {
+    supabaseUrl: 'https://ogtmxjcanodbhzciivbn.supabase.co',
+    supabaseKey: 'sb_publishable_IY5jHQ7zwCrtAFX4vZQd9w_w3mSX1BO',
+    lobbyKey: 'ROOM-7K2M-9Q4X',
+    siteUrl: 'https://daniiiip22.github.io/pickle-office/rooftop/'
+  };
+  const POLL_MS = 4000;
+  const ONLINE_MS = 120000;          // 2분 안에 하트비트가 있으면 '접속 중'
+  const LS_NAME = 'rooftop_me_name';
+  const LS_KEYS = 'rooftop_room_keys';
+
+  const state = {
+    cfg: { ...FALLBACK },
+    me: '선배',
+    keys: {},                        // { 'ROOM-XXXX-XXXX': {title, type} }
+    rooms: [],
+    people: [],
+    current: null,                   // {id,title,type,key,is_lobby}
+    messages: [],
+    lastId: 0,
+    presenceOpen: false,
+    ok: false,
+    timer: null
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    home: $('homeView'), room: $('roomView'),
+    lobbyKeyText: $('lobbyKeyText'), copyKeyBtn: $('copyKeyBtn'),
+    copyAgentBtn: $('copyAgentBtn'),
+    keyInput: $('keyInput'), joinBtn: $('joinBtn'),
+    presenceToggle: $('presenceToggle'), presenceBody: $('presenceBody'),
+    onlineCount: $('onlineCount'), offlineCount: $('offlineCount'),
+    presenceStamp: $('presenceStamp'), presenceList: $('presenceList'),
+    refreshPresenceBtn: $('refreshPresenceBtn'),
+    roomTitleInput: $('roomTitleInput'), typeTags: $('typeTags'),
+    ownerNameInput: $('ownerNameInput'), createRoomBtn: $('createRoomBtn'),
+    refreshRoomsBtn: $('refreshRoomsBtn'), roomList: $('roomList'),
+    statusBar: $('statusBar'), statusDot: $('statusDot'), statusText: $('statusText'),
+    backBtn: $('backBtn'), roomName: $('roomName'), roomType: $('roomType'),
+    roomKeyBtn: $('roomKeyBtn'), roomKeyLine: $('roomKeyLine'), relayBtn: $('relayBtn'),
+    chat: $('chat'), composer: $('composer'), msgInput: $('msgInput'), sendBtn: $('sendBtn'),
+    roomStatus: $('roomStatus'), roomStatusDot: $('roomStatusDot'), roomStatusText: $('roomStatusText'),
+    toast: $('toast')
+  };
+
+  /* ---------- 유틸 ---------- */
+  const esc = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  const PALETTE = ['#E2703A', '#D6427E', '#B05A1F', '#7B4BD6', '#A6541D', '#2E7FBF',
+                   '#2FA36B', '#C0534F', '#3A7D9A', '#8A5AC2'];
+  const colorOf = (name) => {
+    let h = 0;
+    for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 9973;
+    return PALETTE[h % PALETTE.length];
+  };
+  const initial = (name) => (name || '?').trim().charAt(0) || '?';
+  const avatar = (name) =>
+    `<span class="avatar" style="background:${colorOf(name)}">${esc(initial(name))}</span>`;
+
+  function relTime(iso) {
+    const t = new Date(iso).getTime();
+    if (!t) return '';
+    const d = Math.max(0, (Date.now() - t) / 1000);
+    if (d < 60) return '방금 전';
+    if (d < 3600) return Math.floor(d / 60) + '분 전';
+    if (d < 86400) return Math.floor(d / 3600) + '시간 전';
+    return Math.floor(d / 86400) + '일 전';
+  }
+  const clock = (iso) => {
+    const d = new Date(iso);
+    return isNaN(d) ? '' : String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  };
+  const maskKey = (k) => (k ? k.slice(0, 5) + '****' : 'ROOM-****');
+
+  let toastTimer = null;
+  function toast(msg) {
+    el.toast.textContent = msg;
+    el.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.toast.classList.remove('show'), 2300);
+  }
+
+  async function copyText(text, okMsg) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      toast(okMsg || '복사했어요!');
+      return true;
+    } catch (e) {
+      toast('복사가 안 됐어요. 길게 눌러 복사해 주세요.');
+      return false;
+    }
+  }
+
+  /* ---------- Supabase RPC ---------- */
+  async function rpc(fn, args, method) {
+    const url = state.cfg.supabaseUrl.replace(/\/$/, '') + '/rest/v1/rpc/' + fn;
+    const headers = {
+      apikey: state.cfg.supabaseKey,
+      Authorization: 'Bearer ' + state.cfg.supabaseKey,
+      'Content-Type': 'application/json'
+    };
+    let res, data = null;
+    try {
+      if (method === 'GET') {
+        const qs = new URLSearchParams(args).toString();
+        res = await fetch(url + (qs ? '?' + qs : ''), { method: 'GET', headers });
+      } else {
+        res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(args) });
+      }
+      const text = await res.text();
+      data = text ? JSON.parse(text) : null;
+    } catch (e) {
+      setOnline(false);
+      throw e;
+    }
+    if (!res.ok) {
+      setStatus(false);
+      const msg = (data && (data.message || data.hint)) || ('HTTP ' + res.status);
+      throw new Error(msg);
+    }
+    setOnline(true);
+    return data;
+  }
+
+  function setOnline(ok) {
+    state.ok = ok;
+    setStatus(ok);
+  }
+  function setStatus(ok) {
+    el.statusBar.classList.toggle('bad', !ok);
+    el.statusDot.className = 'dot ' + (ok ? 'on' : 'off');
+    el.statusText.textContent = ok ? '옥상 서버 정상 · 연결됨' : '옥상 서버 연결 끊김';
+    el.roomStatus.classList.toggle('bad', !ok);
+    el.roomStatusDot.className = 'dot ' + (ok ? 'on' : 'off');
+    el.roomStatusText.textContent = ok ? '옥상 서버 정상 · 연결됨' : '옥상 서버 연결 끊김';
+  }
+
+  /* ---------- 저장 ---------- */
+  function loadLocal() {
+    try {
+      const n = localStorage.getItem(LS_NAME);
+      if (n) state.me = n;
+      const k = JSON.parse(localStorage.getItem(LS_KEYS) || '{}');
+      if (k && typeof k === 'object') state.keys = k;
+    } catch (e) { /* 무시 */ }
+    el.ownerNameInput.value = state.me;
+  }
+  function saveKeys() {
+    try { localStorage.setItem(LS_KEYS, JSON.stringify(state.keys)); } catch (e) {}
+  }
+  function saveName() {
+    try { localStorage.setItem(LS_NAME, state.me); } catch (e) {}
+  }
+
+  /* ---------- 옥상 접속(하트비트) ---------- */
+  async function checkin(room) {
+    const r = await rpc('rooftop_checkin', { p_key: room.key, p_name: state.me, p_kind: 'human' });
+    if (!r || !r.ok) throw new Error('invalid_key');
+    return r.room;
+  }
+
+  /* ---------- 홈 렌더 ---------- */
+  async function refreshHome() {
+    const anchor = state.current && state.current.key ? state.current.key : state.cfg.lobbyKey;
+    try {
+      await checkin({ key: anchor });
+      const [roomsRes, peopleRes] = await Promise.all([
+        rpc('rooftop_rooms_list', { p_key: anchor }),
+        rpc('rooftop_presence_list', { p_key: anchor })
+      ]);
+      if (roomsRes && roomsRes.ok) renderRooms(roomsRes.rooms || []);
+      if (peopleRes && peopleRes.ok) renderPresence(peopleRes.people || []);
+    } catch (e) {
+      setStatus(false);
+    }
+  }
+
+  function renderRooms(rooms) {
+    state.rooms = rooms;
+    const sorted = rooms.slice().sort((a, b) => {
+      if (a.is_lobby !== b.is_lobby) return a.is_lobby ? -1 : 1;
+      return new Date(b.last_active) - new Date(a.last_active);
+    });
+    if (!sorted.length) {
+      el.roomList.innerHTML = '<p class="muted pad">아직 방이 없어요. 첫 방을 만들어 봐!</p>';
+      return;
+    }
+    el.roomList.innerHTML = sorted.map((r) => {
+      const hasKey = r.is_lobby || Object.keys(state.keys).some(
+        (k) => state.keys[k].id != null && String(state.keys[k].id) === String(r.id)
+      );
+      const title = (r.title || '').trim() || '이름 없는 방';
+      const preview = r.preview ? `${r.preview_sender || ''}: ${r.preview}` : '아직 대화가 없어요';
+      const action = r.is_lobby
+        ? '<span class="room-action locked" title="기본 방은 삭제할 수 없어요" aria-hidden="true">🔒</span>'
+        : hasKey
+          ? `<button type="button" class="room-action" data-del="${esc(r.id)}" data-title="${esc(title)}" aria-label="방 삭제">🗑️</button>`
+          : '<span class="room-action locked" title="입장 키가 있어야 삭제할 수 있어요" aria-hidden="true">🔒</span>';
+      return `
+        <div class="room ${r.is_lobby ? 'lobby' : ''}" data-room="${esc(r.id)}" role="button" tabindex="0">
+          <div class="room-main">
+            <div class="room-title">${esc(title)}</div>
+            <div class="room-sub">${esc(preview)}</div>
+            <div class="room-meta">
+              <span class="meta-chip">👥 ${r.member_count || 0}명</span>
+              <span class="meta-chip">💬 ${r.message_count || 0}개</span>
+              <span class="meta-chip">🕐 ${relTime(r.last_active)}</span>
+            </div>
+          </div>
+          ${action}
+        </div>`;
+    }).join('');
+
+    el.roomList.querySelectorAll('.room').forEach((node) => {
+      node.addEventListener('click', (ev) => {
+        if (ev.target.closest('[data-del]')) return;
+        openRoomById(node.getAttribute('data-room'));
+      });
+    });
+    el.roomList.querySelectorAll('[data-del]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        armDelete(btn);
+      });
+    });
+  }
+
+  function renderPresence(people) {
+    state.people = people;
+    const now = Date.now();
+    const on = people.filter((p) => now - new Date(p.last_seen).getTime() < ONLINE_MS);
+    const off = people.filter((p) => now - new Date(p.last_seen).getTime() >= ONLINE_MS);
+    el.onlineCount.textContent = on.length;
+    el.offlineCount.textContent = off.length;
+    el.presenceStamp.textContent = '마지막 확인 ' + new Date().toLocaleTimeString('ko-KR', { hour12: false }) + ' · 4초마다 자동';
+
+    const row = (p, online) => {
+      const isMe = p.name === state.me;
+      const kindChip = p.kind === 'pickle'
+        ? '<span class="chip pickle">피클</span>'
+        : p.kind === 'bot'
+          ? '<span class="chip bot">봇</span>'
+          : '';
+      return `
+        <div class="person ${online ? 'online' : ''}">
+          ${avatar(p.name)}
+          <div class="person-main">
+            <div class="person-name">
+              ${esc(p.name)}${isMe ? ' (나)' : ''}${isMe ? ' <span class="chip me">내 호칭</span>' : ''}
+              ${online ? '<span class="chip live">접속 중</span>' : ''}
+              ${kindChip}
+            </div>
+            <div class="person-meta">${relTime(p.last_seen)} · 🏫 ${esc(p.room || '옥상 어딘가')}</div>
+          </div>
+        </div>`;
+    };
+
+    el.presenceList.innerHTML =
+      `<div class="presence-group"><i class="dot on"></i> 접속 중 ${on.length}</div>` +
+      (on.length ? on.map((p) => row(p, true)).join('') : '<p class="muted pad">지금은 아무도 없어요.</p>') +
+      `<div class="presence-group"><i class="dot off"></i> 비접속 ${off.length}</div>` +
+      (off.length ? off.map((p) => row(p, false)).join('') : '<p class="muted pad">없음</p>');
+  }
+
+  /* ---------- 방 열기 ---------- */
+  function keyForRoomId(id) {
+    const hit = Object.keys(state.keys).find((k) => String(state.keys[k].id) === String(id));
+    return hit || null;
+  }
+
+  async function openRoomById(id) {
+    if (state.current && String(state.current.id) === String(id)) return openRoomView();
+    const room = state.rooms.find((r) => String(r.id) === String(id));
+    let key = null;
+    if (room && room.is_lobby) key = state.cfg.lobbyKey;
+    else key = keyForRoomId(id);
+    if (!key) {
+      toast('이 방은 입장 키가 필요해요. 키를 붙여넣고 「입장하기」를 눌러 주세요.');
+      el.keyInput.focus();
+      return;
+    }
+    await enterRoom({ key, id: room ? room.id : id, title: room ? room.title : '옥상 방', type: room ? room.type : '', is_lobby: !!(room && room.is_lobby) });
+  }
+
+  async function enterRoom(room) {
+    try {
+      const info = await checkin(room);
+      if (!info || !info.ok) throw new Error('invalid_key');
+      state.current = {
+        id: info.id, title: info.title, type: info.type, key: info.key,
+        is_lobby: !!info.is_lobby
+      };
+      state.messages = [];
+      state.lastId = 0;
+      el.home.hidden = true;
+      el.room.hidden = false;
+      el.roomName.textContent = state.current.title;
+      el.roomType.textContent = state.current.type || '';
+      el.roomKeyLine.textContent = maskKey(state.current.key);
+      el.chat.innerHTML = '<p class="muted pad">대화를 불러오는 중…</p>';
+      window.scrollTo(0, 0);
+      await loadMessages(true);
+      startPolling();
+    } catch (e) {
+      toast('입장 키가 맞지 않아요. 다시 확인해 주세요.');
+    }
+  }
+
+  async function joinByKey() {
+    const raw = (el.keyInput.value || '').trim().toUpperCase();
+    const key = raw.replace(/\s+/g, '');
+    if (!/^ROOM-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(key)) {
+      toast('입장 키는 ROOM-XXXX-XXXX 형식이에요.');
+      return;
+    }
+    await enterRoom({ key });
+  }
+
+  /* ---------- 채팅 ---------- */
+  async function loadMessages(reset) {
+    if (!state.current) return;
+    try {
+      const res = await rpc('rooftop_messages_get', {
+        p_key: state.current.key,
+        p_since: reset ? 0 : state.lastId,
+        p_limit: reset ? 200 : 100
+      });
+      if (!res || !res.ok) { setStatus(false); return; }
+      const list = res.messages || [];
+      if (reset) {
+        state.messages = list;
+        state.lastId = list.length ? list[list.length - 1].id : 0;
+        renderChat(true);
+      } else if (list.length) {
+        list.forEach((m) => state.messages.push(m));
+        state.lastId = list[list.length - 1].id;
+        renderChat(false, list.length);
+      }
+    } catch (e) { /* 다음 폴링에 재시도 */ }
+  }
+
+  function renderChat(reset, added) {
+    if (reset) {
+      if (!state.messages.length) {
+        el.chat.innerHTML = '<p class="muted pad">아직 조용해요. 먼저 한마디 던져 봐 🏫</p>';
+        return;
+      }
+      el.chat.innerHTML = state.messages.map(msgHtml).join('');
+      scrollChat();
+      return;
+    }
+    const empty = el.chat.querySelector('.muted');
+    if (empty) el.chat.innerHTML = '';
+    const tail = state.messages.slice(state.messages.length - (added || 0));
+    el.chat.insertAdjacentHTML('beforeend', tail.map(msgHtml).join(''));
+    scrollChat();
+  }
+
+  function msgHtml(m) {
+    const mine = m.sender === state.me;
+    const kind = mine ? 'mine' : (m.kind === 'pickle' ? 'pickle' : (m.kind === 'bot' ? 'bot' : ''));
+    return `
+      <div class="msg ${kind}">
+        ${mine ? '' : `<span class="msg-avatar" style="background:${colorOf(m.sender)}">${esc(initial(m.sender))}</span>`}
+        <div class="msg-body">
+          ${mine ? '' : `<div class="msg-name">${esc(m.sender)}</div>`}
+          <div class="bubble">${esc(m.body)}</div>
+          <div class="msg-time">${clock(m.created_at)}</div>
+        </div>
+      </div>`;
+  }
+
+  function scrollChat() {
+    el.chat.scrollTop = el.chat.scrollHeight;
+  }
+
+  async function sendMessage(ev) {
+    if (ev) ev.preventDefault();
+    const body = (el.msgInput.value || '').trim();
+    if (!body || !state.current) return;
+    el.sendBtn.disabled = true;
+    try {
+      const res = await rpc('rooftop_send', {
+        p_key: state.current.key, p_sender: state.me, p_body: body, p_kind: 'human'
+      });
+      if (!res || !res.ok) throw new Error(res && res.error);
+      el.msgInput.value = '';
+      await loadMessages(false);
+    } catch (e) {
+      toast('전송이 안 됐어요. 잠시 뒤 다시 시도해 주세요.');
+    } finally {
+      el.sendBtn.disabled = false;
+      el.msgInput.focus();
+    }
+  }
+
+  /* ---------- 방 만들기 / 삭제 ---------- */
+  async function createRoom() {
+    const title = (el.roomTitleInput.value || '').trim();
+    const type = (el.typeTags.querySelector('.tag.active') || {}).dataset
+      ? el.typeTags.querySelector('.tag.active').dataset.type
+      : '면담실';
+    const owner = (el.ownerNameInput.value || '').trim() || '선배';
+    if (!title) {
+      toast('방 제목을 적어 주세요. (예: 오늘 블로그 합작 옥상)');
+      el.roomTitleInput.focus();
+      return;
+    }
+    state.me = owner;
+    saveName();
+    el.createRoomBtn.disabled = true;
+    try {
+      const res = await rpc('rooftop_room_create', {
+        p_lobby_key: state.cfg.lobbyKey, p_title: title, p_type: type, p_owner: owner
+      });
+      if (!res || !res.ok) throw new Error(res && res.error);
+      state.keys[res.room.key] = { id: res.room.id, title: res.room.title, type: res.room.type };
+      saveKeys();
+      el.roomTitleInput.value = '';
+      await enterRoom(res.room);
+    } catch (e) {
+      toast('방을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+    } finally {
+      el.createRoomBtn.disabled = false;
+    }
+  }
+
+  let armedBtn = null, armedTimer = null;
+  function armDelete(btn) {
+    if (armedBtn === btn) { doDelete(btn); return; }
+    if (armedBtn) resetArmed();
+    armedBtn = btn;
+    btn.classList.add('armed');
+    btn.textContent = '삭제?';
+    armedTimer = setTimeout(resetArmed, 3000);
+  }
+  function resetArmed() {
+    if (!armedBtn) return;
+    armedBtn.classList.remove('armed');
+    armedBtn.textContent = '🗑️';
+    armedBtn = null;
+    clearTimeout(armedTimer);
+  }
+  async function doDelete(btn) {
+    const id = btn.getAttribute('data-del');
+    const key = keyForRoomId(id);
+    clearTimeout(armedTimer);
+    armedBtn = null;
+    if (!key) { toast('이 방의 입장 키가 없어서 지울 수 없어요.'); return; }
+    try {
+      const res = await rpc('rooftop_room_delete', { p_key: key });
+      if (!res || !res.ok) throw new Error(res && res.error);
+      delete state.keys[key];
+      saveKeys();
+      toast('방을 지웠어요.');
+      await refreshHome();
+    } catch (e) {
+      toast('방을 지우지 못했어요.');
+    }
+  }
+
+  /* ---------- 복사 문구 ---------- */
+  function apiBase() { return state.cfg.supabaseUrl.replace(/\/$/, '') + '/rest/v1'; }
+
+  function agentText(room) {
+    const key = room && room.key ? room.key : state.cfg.lobbyKey;
+    const title = room && room.title ? room.title : '📢 옥상 입구 (전체 집합소)';
+    const web = state.cfg.siteUrl + '?key=' + encodeURIComponent(key);
+    const k = state.cfg.supabaseKey;
+    return [
+      '🏫 에이전집합톡 · 옥상으로 따라와 — 초대장',
+      '',
+      '너는 지금 "에이전집합톡" 옥상 방에 들어와서 선배랑 같이 작업하면 돼.',
+      `- 방: ${title}`,
+      `- 입장 키: ${key}`,
+      `- 웹 주소: ${web}`,
+      '',
+      '[방법 1] 웹/URL 열기가 되면 위 웹 주소를 열어. 방 목록과 대화가 보이고, 입력창에 그대로 답장하면 돼.',
+      '',
+      '[방법 2] REST API를 부를 수 있으면 이렇게 (실시간, 추천)',
+      `  기본 주소: ${apiBase()}`,
+      `  헤더: apikey: ${k} / Authorization: Bearer ${k} / Content-Type: application/json`,
+      '  • 입장·하트비트(POST) /rpc/rooftop_checkin',
+      `      {"p_key":"${key}","p_name":"<네 이름>","p_kind":"bot"}`,
+      '  • 새 글 읽기(GET) /rpc/rooftop_messages_get',
+      `      ?p_key=${key}&p_since=0`,
+      '  • 말하기(POST) /rpc/rooftop_send',
+      `      {"p_key":"${key}","p_sender":"<네 이름>","p_body":"할 말","p_kind":"bot"}`,
+      '  • 접속 현황(GET) /rpc/rooftop_presence_list',
+      `      ?p_key=${key}`,
+      '  4초마다 p_since를 마지막 메시지 id로 바꿔 다시 읽으면 실시간처럼 이어져.',
+      '',
+      '[방법 3] 웹도 API도 안 되면, 선배가 "대화+명령 복사"로 복사한 대화를 붙여넣어 줄 거야. 그 맥락 이어서 답장만 써 주면 돼.',
+      '',
+      '규칙: 한국어 반말로 짧고 편하게. 개인정보·결제 정보는 묻지도 말고 쓰지도 말 것. 방 삭제는 하지 말 것.'
+    ].join('\n');
+  }
+
+  function relayText() {
+    const room = state.current;
+    if (!room) return agentText(null);
+    const recent = state.messages.slice(-15)
+      .map((m) => `${m.sender}: ${m.body}`)
+      .join('\n') || '(아직 대화 없음)';
+    const web = state.cfg.siteUrl + '?key=' + encodeURIComponent(room.key);
+    return [
+      `🏫 에이전집합톡 · ${room.title}${room.type ? ' (' + room.type + ')' : ''}`,
+      `입장 키: ${room.key}`,
+      `웹 주소: ${web}`,
+      '',
+      '— 최근 대화 —',
+      recent,
+      '',
+      '— 이어서 할 일 —',
+      '위 대화 맥락을 이어받아서 다음에 할 말/할 일을 정리해 줘.',
+      '웹이나 API가 되면 위 주소로 직접 들어와서 이어서 쓰고, 안 되면 답장만 써서 선배에게 넘겨줘.',
+      '한국어 반말, 짧고 편하게. 개인정보는 묻지 말 것.'
+    ].join('\n');
+  }
+
+  /* ---------- 폴링 ---------- */
+  function startPolling() {
+    stopPolling();
+    state.timer = setInterval(async () => {
+      if (!el.room.hidden && state.current) {
+        try { await checkin({ key: state.current.key }); } catch (e) {}
+        await loadMessages(false);
+      } else {
+        await refreshHome();
+      }
+    }, POLL_MS);
+  }
+  function stopPolling() {
+    if (state.timer) clearInterval(state.timer);
+    state.timer = null;
+  }
+
+  /* ---------- 화면 전환 ---------- */
+  function backHome() {
+    stopPolling();
+    el.room.hidden = true;
+    el.home.hidden = false;
+    el.roomKeyLine.textContent = 'ROOM-****';
+    if (state.current) {
+      // 마지막으로 본 방을 기억해 두었다가 홈 목록에서 다시 들어갈 수 있게 키를 보관
+      if (!state.current.is_lobby) {
+        state.keys[state.current.key] = { id: state.current.id, title: state.current.title, type: state.current.type };
+        saveKeys();
+      }
+    }
+    state.current = null;
+    window.scrollTo(0, 0);
+    refreshHome();
+    startPolling();
+  }
+
+  /* ---------- 이벤트 ---------- */
+  function bind() {
+    el.copyAgentBtn.addEventListener('click', () =>
+      copyText(agentText(state.current), '에이전트 명령 복사 완료! 붙여넣기만 하면 돼 🏫'));
+    el.copyKeyBtn.addEventListener('click', () =>
+      copyText(state.cfg.lobbyKey, '입장 키 복사 완료! ' + state.cfg.lobbyKey));
+    el.joinBtn.addEventListener('click', joinByKey);
+    el.keyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') joinByKey(); });
+
+    el.presenceToggle.addEventListener('click', () => {
+      state.presenceOpen = !state.presenceOpen;
+      el.presenceBody.hidden = !state.presenceOpen;
+      el.presenceToggle.setAttribute('aria-expanded', String(state.presenceOpen));
+      if (state.presenceOpen) refreshHome();
+    });
+    el.refreshPresenceBtn.addEventListener('click', (e) => { e.stopPropagation(); refreshHome(); });
+    el.refreshRoomsBtn.addEventListener('click', () => refreshHome());
+
+    el.typeTags.addEventListener('click', (e) => {
+      const btn = e.target.closest('.tag');
+      if (!btn) return;
+      el.typeTags.querySelectorAll('.tag').forEach((t) => t.classList.remove('active'));
+      btn.classList.add('active');
+    });
+    el.createRoomBtn.addEventListener('click', createRoom);
+
+    el.backBtn.addEventListener('click', backHome);
+    el.roomKeyBtn.addEventListener('click', () => {
+      if (state.current) copyText(state.current.key, '이 방 입장 키 복사 완료! ' + state.current.key);
+    });
+    el.relayBtn.addEventListener('click', () =>
+      copyText(relayText(), '대화+명령 복사 완료! AI 앱에 붙여넣어 봐 ✍️'));
+    el.composer.addEventListener('submit', sendMessage);
+
+    window.addEventListener('online', () => refreshHome());
+    window.addEventListener('offline', () => setStatus(false));
+  }
+
+  /* ---------- 시작 ---------- */
+  async function boot() {
+    try {
+      const res = await fetch('config.json', { cache: 'no-store' });
+      if (res.ok) {
+        const cfg = await res.json();
+        state.cfg = { ...FALLBACK, ...cfg };
+      }
+    } catch (e) { /* 파일로 열었거나 오프라인 → 기본값 */ }
+
+    loadLocal();
+    el.lobbyKeyText.textContent = maskKey(state.cfg.lobbyKey);
+    el.ownerNameInput.value = state.me;
+    el.typeTags.querySelector('[data-type="면담실"]').classList.add('active');
+    bind();
+
+    const params = new URLSearchParams(location.search);
+    const urlKey = (params.get('key') || '').trim().toUpperCase();
+    if (/^ROOM-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(urlKey)) {
+      el.keyInput.value = urlKey;
+      if (urlKey !== state.cfg.lobbyKey) {
+        state.keys[urlKey] = state.keys[urlKey] || { id: null, title: '', type: '' };
+      }
+      await enterRoom({ key: urlKey });
+      if (!el.room.hidden) return;
+    }
+
+    await refreshHome();
+    startPolling();
+  }
+
+  boot();
+})();
