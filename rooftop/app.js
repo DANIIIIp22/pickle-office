@@ -28,10 +28,11 @@
     lastId: 0,
     presenceOpen: false,
     ok: false,
-    timer: null
+    timer: null,
+    loadingMsg: false
   };
 
-  let roomsSig = '', peopleSig = '';
+  let roomsSig = '', peopleSig = '', chatSig = '';
 
   const $ = (id) => document.getElementById(id);
   const el = {
@@ -307,6 +308,7 @@
   }
 
   async function enterRoom(room) {
+    stopPolling();
     try {
       const info = await checkin(room);
       if (!info || !info.id) throw new Error('invalid_key');
@@ -316,6 +318,7 @@
       };
       state.messages = [];
       state.lastId = 0;
+      chatSig = '';
       el.home.hidden = true;
       el.room.hidden = false;
       el.roomName.textContent = state.current.title;
@@ -327,6 +330,7 @@
       startPolling();
     } catch (e) {
       toast('입장 키가 맞지 않아요. 다시 확인해 주세요.');
+      startPolling();
     }
   }
 
@@ -342,7 +346,8 @@
 
   /* ---------- 채팅 ---------- */
   async function loadMessages(reset) {
-    if (!state.current) return;
+    if (!state.current || state.loadingMsg) return;
+    state.loadingMsg = true;
     try {
       const res = await rpc('rooftop_messages_get', {
         p_key: state.current.key,
@@ -353,30 +358,24 @@
       const list = res.messages || [];
       if (reset) {
         state.messages = list;
-        state.lastId = list.length ? list[list.length - 1].id : 0;
-        renderChat(true);
-      } else if (list.length) {
-        list.forEach((m) => state.messages.push(m));
-        state.lastId = list[list.length - 1].id;
-        renderChat(false, list.length);
+      } else {
+        const seen = new Set(state.messages.map((m) => m.id));
+        list.forEach((m) => { if (!seen.has(m.id)) state.messages.push(m); });
       }
-    } catch (e) { /* 다음 폴링에 재시도 */ }
+      if (state.messages.length) state.lastId = state.messages[state.messages.length - 1].id;
+      const sig = state.messages.length + ':' + state.lastId;
+      if (reset || sig !== chatSig) { chatSig = sig; renderChat(); }
+    } catch (e) { /* 다음 폴링에 재시도 */ } finally {
+      state.loadingMsg = false;
+    }
   }
 
-  function renderChat(reset, added) {
-    if (reset) {
-      if (!state.messages.length) {
-        el.chat.innerHTML = '<p class="muted pad">아직 조용해요. 먼저 한마디 던져 봐 🏫</p>';
-        return;
-      }
-      el.chat.innerHTML = state.messages.map(msgHtml).join('');
-      scrollChat();
+  function renderChat() {
+    if (!state.messages.length) {
+      el.chat.innerHTML = '<p class="muted pad">아직 조용해요. 먼저 한마디 던져 봐 🏫</p>';
       return;
     }
-    const empty = el.chat.querySelector('.muted');
-    if (empty) el.chat.innerHTML = '';
-    const tail = state.messages.slice(state.messages.length - (added || 0));
-    el.chat.insertAdjacentHTML('beforeend', tail.map(msgHtml).join(''));
+    el.chat.innerHTML = state.messages.map(msgHtml).join('');
     scrollChat();
   }
 
