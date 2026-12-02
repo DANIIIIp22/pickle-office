@@ -307,7 +307,7 @@
   async function enterRoom(room) {
     try {
       const info = await checkin(room);
-      if (!info || !info.ok) throw new Error('invalid_key');
+      if (!info || !info.id) throw new Error('invalid_key');
       state.current = {
         id: info.id, title: info.title, type: info.type, key: info.key,
         is_lobby: !!info.is_lobby
