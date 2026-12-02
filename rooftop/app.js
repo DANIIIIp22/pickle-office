@@ -319,6 +319,7 @@
       state.messages = [];
       state.lastId = 0;
       chatSig = '';
+      try { history.replaceState(null, '', '?key=' + encodeURIComponent(state.current.key)); } catch (err) {}
       el.home.hidden = true;
       el.room.hidden = false;
       el.roomName.textContent = state.current.title;
@@ -457,7 +458,7 @@
     armedBtnNode = btn;
     btn.classList.add('armed');
     btn.textContent = '삭제?';
-    armedTimer = setTimeout(resetArmed, 3000);
+    armedTimer = setTimeout(resetArmed, 5000);
   }
   function resetArmed() {
     if (armedBtnNode) {
@@ -577,6 +578,7 @@
       }
     }
     state.current = null;
+    try { history.replaceState(null, '', location.pathname); } catch (err) {}
     window.scrollTo(0, 0);
     refreshHome(true);
     startPolling();
