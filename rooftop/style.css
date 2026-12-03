@@ -248,3 +248,23 @@ body{
 @media (min-width:560px){
   .hero{margin-top:18px}
 }
+
+/* ---------- 입구 잠금 ---------- */
+.gate-screen{justify-content:center;min-height:100vh;min-height:100dvh;padding-top:28px;padding-bottom:24px}
+.gate-card{
+  background:var(--paper);border:1px solid var(--blue-line);border-radius:28px;
+  padding:34px 20px 26px;box-shadow:0 12px 30px rgba(24,86,140,.16);text-align:center;
+}
+.gate-lock{font-size:54px;line-height:1}
+.gate-title{margin:12px 0 4px;font-size:22px;font-weight:800;letter-spacing:-.5px;color:var(--blue-deep)}
+.gate-sub{margin:0 0 10px;font-size:14px;font-weight:800;color:var(--blue)}
+.gate-desc{margin:0 0 18px;font-size:14px;line-height:1.6;color:var(--ink-soft);word-break:keep-all}
+.gate-desc b{color:var(--blue-deep)}
+.gate-input{text-align:center;font-weight:800;letter-spacing:1.6px;text-transform:uppercase}
+.gate-msg{min-height:18px;margin:12px 0 0;font-size:13px;font-weight:700;color:var(--red)}
+.btn-lock{
+  margin-left:auto;align-self:flex-start;border:0;border-radius:12px;
+  background:rgba(255,255,255,.22);color:#fff;font-family:inherit;
+  font-size:13px;font-weight:800;padding:8px 11px;cursor:pointer;white-space:nowrap;
+}
+.btn-lock:active{transform:scale(.97)}

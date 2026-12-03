@@ -9,8 +9,8 @@
   const FALLBACK = {
     supabaseUrl: 'https://ogtmxjcanodbhzciivbn.supabase.co',
     supabaseKey: 'sb_publishable_IY5jHQ7zwCrtAFX4vZQd9w_w3mSX1BO',
-    lobbyKey: 'ROOM-7K2M-9Q4X',
     siteUrl: 'https://daniiiip22.github.io/pickle-office/rooftop/'
+    // 입구 키는 코드에 넣지 않는다. 기기에 저장된 키 또는 URL의 ?key= 로만 들어온다.
   };
   const BRAND_NAME = '떡잎마을 비밀기지';
   const LOBBY_TITLE = '📢 비밀기지 입구 (전체 집합소)';   // DB의 옛 입구 제목을 화면에서 새 이름으로 표시
@@ -18,10 +18,12 @@
   const ONLINE_MS = 120000;          // 2분 안에 하트비트가 있으면 '접속 중'
   const LS_NAME = 'rooftop_me_name';
   const LS_KEYS = 'rooftop_room_keys';
+  const LS_LOBBY = 'rooftop_lobby_key';   // 입구 키(검증 통과한 것만 저장)
 
   const state = {
     cfg: { ...FALLBACK },
     me: '선배',
+    lobbyKey: '',                    // 서버 검증을 통과한 입구 키 (코드에 없음)
     keys: {},                        // { 'ROOM-XXXX-XXXX': {title, type} }
     rooms: [],
     people: [],
@@ -38,6 +40,8 @@
 
   const $ = (id) => document.getElementById(id);
   const el = {
+    gate: $('gateView'), gateKeyInput: $('gateKeyInput'), gateJoinBtn: $('gateJoinBtn'), gateMsg: $('gateMsg'),
+    lockBtn: $('lockBtn'),
     home: $('homeView'), room: $('roomView'),
     lobbyKeyText: $('lobbyKeyText'), copyKeyBtn: $('copyKeyBtn'),
     copyAgentBtn: $('copyAgentBtn'),
@@ -176,6 +180,8 @@
       if (n) state.me = n;
       const k = JSON.parse(localStorage.getItem(LS_KEYS) || '{}');
       if (k && typeof k === 'object') state.keys = k;
+      const lobby = (localStorage.getItem(LS_LOBBY) || '').trim().toUpperCase();
+      if (/^ROOM-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(lobby)) state.lobbyKey = lobby;
     } catch (e) { /* 무시 */ }
     el.ownerNameInput.value = state.me;
   }
@@ -185,6 +191,14 @@
   function saveName() {
     try { localStorage.setItem(LS_NAME, state.me); } catch (e) {}
   }
+  function saveLobby() {
+    try { localStorage.setItem(LS_LOBBY, state.lobbyKey || ''); } catch (e) {}
+  }
+  function clearLobby() {
+    state.lobbyKey = '';
+    try { localStorage.removeItem(LS_LOBBY); } catch (e) {}
+    el.lobbyKeyText.textContent = 'ROOM-****';
+  }
 
   /* ---------- 비밀기지 접속(하트비트) ---------- */
   async function checkin(room) {
@@ -193,9 +207,84 @@
     return r.room;
   }
 
+  /* ---------- 잠금 화면 / 문 열기 ---------- */
+  async function verifyKey(key) {
+    try {
+      const r = await rpc('rooftop_checkin', { p_key: key, p_name: state.me, p_kind: 'human' });
+      if (!r || !r.ok || !r.room || !r.room.id) return null;
+      return r.room;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function showGate(msg) {
+    stopPolling();
+    state.current = null;
+    el.home.hidden = true;
+    el.room.hidden = true;
+    el.gate.hidden = false;
+    el.gateMsg.textContent = msg || '';
+    el.gateKeyInput.value = '';
+    window.scrollTo(0, 0);
+    setTimeout(() => { try { el.gateKeyInput.focus(); } catch (e) {} }, 80);
+  }
+
+  function showHome() {
+    el.gate.hidden = true;
+    el.room.hidden = true;
+    el.home.hidden = false;
+    el.gateMsg.textContent = '';
+    el.lobbyKeyText.textContent = maskKey(state.lobbyKey);
+    window.scrollTo(0, 0);
+    refreshHome(true);
+    startPolling();
+  }
+
+  async function gateSubmit() {
+    const raw = (el.gateKeyInput.value || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!/^ROOM-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(raw)) {
+      el.gateMsg.textContent = '입장 키는 ROOM-XXXX-XXXX 형식이에요.';
+      el.gateKeyInput.focus();
+      return;
+    }
+    el.gateJoinBtn.disabled = true;
+    el.gateMsg.textContent = '입장 키 확인 중…';
+    const info = await verifyKey(raw);
+    el.gateJoinBtn.disabled = false;
+    if (!info) {
+      el.gateMsg.textContent = '입장 키가 맞지 않아요. 다시 확인해 주세요.';
+      el.gateKeyInput.focus();
+      return;
+    }
+    if (info.is_lobby) {
+      state.lobbyKey = info.key || raw;
+      saveLobby();
+      try { history.replaceState(null, '', '?key=' + encodeURIComponent(state.lobbyKey)); } catch (e) {}
+      el.lobbyKeyText.textContent = maskKey(state.lobbyKey);
+      showHome();
+      toast('비밀기지 문 열렸어요 🖍️');
+      return;
+    }
+    // 입구가 아닌 방의 키를 넣은 경우: 그 방으로 바로 들어간다.
+    state.keys[info.key || raw] = { id: info.id, title: info.title, type: info.type };
+    saveKeys();
+    el.gateMsg.textContent = '';
+    el.gate.hidden = true;
+    await enterRoom({ key: info.key || raw, id: info.id, title: info.title, type: info.type, is_lobby: false });
+  }
+
+  function lockNow() {
+    clearLobby();
+    state.current = null;
+    try { history.replaceState(null, '', location.pathname); } catch (e) {}
+    showGate('잠갔어요. 입장 키를 넣으면 다시 열려요.');
+  }
+
   /* ---------- 홈 렌더 ---------- */
   async function refreshHome(force) {
-    const anchor = state.current && state.current.key ? state.current.key : state.cfg.lobbyKey;
+    if (!state.lobbyKey) { showGate('입장 키를 넣어 주세요.'); return; }
+    const anchor = state.current && state.current.key ? state.current.key : state.lobbyKey;
     try {
       await checkin({ key: anchor });
       const [roomsRes, peopleRes] = await Promise.all([
@@ -306,7 +395,7 @@
     if (state.current && String(state.current.id) === String(id)) return;
     const room = state.rooms.find((r) => String(r.id) === String(id));
     let key = null;
-    if (room && room.is_lobby) key = state.cfg.lobbyKey;
+    if (room && room.is_lobby) key = state.lobbyKey;
     else key = keyForRoomId(id);
     if (!key) {
       toast('이 방은 입장 키가 필요해요. 키를 붙여넣고 「입장하기」를 눌러 주세요.');
@@ -340,7 +429,8 @@
       startPolling();
     } catch (e) {
       toast('입장 키가 맞지 않아요. 다시 확인해 주세요.');
-      startPolling();
+      if (state.lobbyKey) startPolling();
+      else showGate('입장 키가 맞지 않아요. 다시 확인해 주세요.');
     }
   }
 
@@ -439,12 +529,13 @@
       el.roomTitleInput.focus();
       return;
     }
+    if (!state.lobbyKey) { toast('먼저 입구 키로 잠금을 풀어 주세요.'); showGate(); return; }
     state.me = owner;
     saveName();
     el.createRoomBtn.disabled = true;
     try {
       const res = await rpc('rooftop_room_create', {
-        p_lobby_key: state.cfg.lobbyKey, p_title: title, p_type: type, p_owner: owner
+        p_lobby_key: state.lobbyKey, p_title: title, p_type: type, p_owner: owner
       });
       if (!res || !res.ok) throw new Error(res && res.error);
       state.keys[res.room.key] = { id: res.room.id, title: res.room.title, type: res.room.type };
@@ -501,7 +592,7 @@
   function apiBase() { return state.cfg.supabaseUrl.replace(/\/$/, '') + '/rest/v1'; }
 
   function agentText(room) {
-    const key = room && room.key ? room.key : state.cfg.lobbyKey;
+    const key = room && room.key ? room.key : state.lobbyKey;
     const title = room && room.title ? showTitle(room.title, room.is_lobby) : LOBBY_TITLE;
     const web = state.cfg.siteUrl + '?key=' + encodeURIComponent(key);
     const k = state.cfg.supabaseKey;
@@ -563,7 +654,7 @@
       if (!el.room.hidden && state.current) {
         try { await checkin({ key: state.current.key }); } catch (e) {}
         await loadMessages(false);
-      } else {
+      } else if (!el.home.hidden && state.lobbyKey) {
         await refreshHome();
       }
     }, POLL_MS);
@@ -587,18 +678,26 @@
       }
     }
     state.current = null;
-    try { history.replaceState(null, '', location.pathname); } catch (err) {}
+    try { history.replaceState(null, '', location.pathname + (state.lobbyKey ? '?key=' + encodeURIComponent(state.lobbyKey) : '')); } catch (err) {}
     window.scrollTo(0, 0);
+    if (!state.lobbyKey) { showGate('입장 키를 넣으면 비밀기지로 들어갈 수 있어요.'); return; }
     refreshHome(true);
     startPolling();
   }
 
   /* ---------- 이벤트 ---------- */
   function bind() {
-    el.copyAgentBtn.addEventListener('click', () =>
-      copyText(agentText(state.current), '에이전트 명령 복사 완료! 붙여넣기만 하면 돼 🖍️'));
-    el.copyKeyBtn.addEventListener('click', () =>
-      copyText(state.cfg.lobbyKey, '입장 키 복사 완료! ' + state.cfg.lobbyKey));
+    el.gateJoinBtn.addEventListener('click', gateSubmit);
+    el.gateKeyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); gateSubmit(); } });
+    el.lockBtn.addEventListener('click', lockNow);
+    el.copyAgentBtn.addEventListener('click', () => {
+      if (!state.current && !state.lobbyKey) { showGate(); return; }
+      copyText(agentText(state.current), '에이전트 명령 복사 완료! 붙여넣기만 하면 돼 🖍️');
+    });
+    el.copyKeyBtn.addEventListener('click', () => {
+      if (!state.lobbyKey) { showGate('입장 키를 넣어 주세요.'); return; }
+      copyText(state.lobbyKey, '입구 키 복사 완료! ' + state.lobbyKey);
+    });
     el.joinBtn.addEventListener('click', joinByKey);
     el.keyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') joinByKey(); });
 
@@ -643,24 +742,38 @@
     } catch (e) { /* 파일로 열었거나 오프라인 → 기본값 */ }
 
     loadLocal();
-    el.lobbyKeyText.textContent = maskKey(state.cfg.lobbyKey);
     el.ownerNameInput.value = state.me;
     el.typeTags.querySelector('[data-type="면담실"]').classList.add('active');
     bind();
 
+    // 들어올 키 후보: 주소창 ?key= > 이 기기에 저장된 입구 키
     const params = new URLSearchParams(location.search);
     const urlKey = (params.get('key') || '').trim().toUpperCase();
-    if (/^ROOM-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(urlKey)) {
-      el.keyInput.value = urlKey;
-      if (urlKey !== state.cfg.lobbyKey) {
-        state.keys[urlKey] = state.keys[urlKey] || { id: null, title: '', type: '' };
-      }
-      await enterRoom({ key: urlKey });
-      if (!el.room.hidden) return;
-    }
+    const candidate = /^ROOM-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(urlKey) ? urlKey : state.lobbyKey;
 
-    await refreshHome();
-    startPolling();
+    if (!candidate) { showGate(); return; }   // 키가 없으면 잠금 화면만. 서버 조회 없음.
+
+    el.gate.hidden = false;
+    el.home.hidden = true;
+    el.gateMsg.textContent = '입장 키 확인 중…';
+    const info = await verifyKey(candidate);
+    if (!info) {
+      clearLobby();
+      showGate('입장 키가 맞지 않아요. 다시 확인해 주세요.');
+      return;
+    }
+    if (info.is_lobby) {
+      state.lobbyKey = info.key || candidate;
+      saveLobby();
+      el.lobbyKeyText.textContent = maskKey(state.lobbyKey);
+      showHome();
+      return;
+    }
+    // 방 키로 들어온 경우 그 방으로 바로
+    state.keys[info.key || candidate] = { id: info.id, title: info.title, type: info.type };
+    saveKeys();
+    el.gate.hidden = true;
+    await enterRoom({ key: info.key || candidate, id: info.id, title: info.title, type: info.type, is_lobby: false });
   }
 
   boot();

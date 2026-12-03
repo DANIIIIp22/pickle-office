@@ -117,11 +117,15 @@ grant execute on function public.rooftop_room_create(text,text,text,text) to ano
 grant execute on function public.rooftop_room_delete(text) to anon,authenticated;
 grant execute on function public.rooftop_presence_list(text) to anon,authenticated;
 
--- 12) 비밀기지 입구 시드 (라이브 DB의 입구 제목은 '📢 옥상 입구 (전체 집합소)'로 남아 있어도
---     앱이 화면에서 '📢 비밀기지 입구 (전체 집합소)'로 표시합니다.)
+-- 12) 비밀기지 입구 시드
+--     입구 키는 이 파일에도 넣지 않는다. 처음 만들 때만 무작위로 하나 생성하고,
+--     결과로 나온 room_key를 다은이에게만 따로 전달한다(코드·저장소에 남기지 않음).
+--     라이브 DB의 입구 제목은 '📢 옥상 입구 (전체 집합소)'로 남아 있어도
+--     앱이 화면에서 '📢 비밀기지 입구 (전체 집합소)'로 표시한다.
 insert into public.rooftop_rooms(room_key,title,room_type,owner_name,is_lobby)
-select 'ROOM-7K2M-9Q4X','📢 비밀기지 입구 (전체 집합소)','면담실','선배',true
-where not exists(select 1 from public.rooftop_rooms where is_lobby);
+select public.rooftop_make_key(),'📢 비밀기지 입구 (전체 집합소)','면담실','선배',true
+where not exists(select 1 from public.rooftop_rooms where is_lobby)
+returning id, room_key;
 insert into public.rooftop_messages(room_id,sender,sender_kind,body)
 select r.id,'피클','pickle','비밀기지 입구 열었습니다. 다들 모여 🖍️ 명령 복사해서 봇들도 불러 봐!'
 from public.rooftop_rooms r where r.is_lobby and not exists(select 1 from public.rooftop_messages m where m.room_id=r.id);
