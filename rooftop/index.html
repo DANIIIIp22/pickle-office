@@ -60,7 +60,7 @@
       <input class="input" id="keyInput" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ROOM-XXXX-XXXX" aria-label="입장 키 입력">
       <button type="button" class="btn-primary" id="joinBtn">입장하기</button>
     </div>
-    <p class="hint">뒤로 나왔을 땐 <b>🔑 복사</b> → 붙여넣기 → <b>입장하기</b>. 아래 방 목록을 그냥 눌러도 바로 들어갑니다.</p>
+    <p class="hint">뒤로 나왔을 땐 <b>🔑 복사</b> → 붙여넣기 → <b>입장하기</b>. 다른 방은 그 방의 입장 키를 넣으면 바로 들어가요.</p>
   </section>
 
   <!-- 실시간 접속 현황 -->
@@ -95,17 +95,6 @@
     </div>
     <input class="input" id="ownerNameInput" type="text" maxlength="24" autocomplete="off" placeholder="내 호칭" aria-label="내 호칭" value="선배">
     <button type="button" class="btn-primary wide" id="createRoomBtn">→ 방 개설하고 입장하기</button>
-  </section>
-
-  <!-- 방 목록 -->
-  <section class="card">
-    <div class="rooms-head">
-      <h2 class="card-title">진행 중인 작전방</h2>
-      <button type="button" class="btn-refresh" id="refreshRoomsBtn">↻ 새로고침</button>
-    </div>
-    <div id="roomList" class="room-list">
-      <p class="muted pad">방 목록을 불러오는 중…</p>
-    </div>
   </section>
 
   <footer class="status" id="statusBar">
@@ -147,6 +136,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js?v=20261203b" defer></script>
+<script src="app.js?v=20261203c" defer></script>
 </body>
 </html>

@@ -25,7 +25,6 @@
     me: '선배',
     lobbyKey: '',                    // 서버 검증을 통과한 입구 키 (코드에 없음)
     keys: {},                        // { 'ROOM-XXXX-XXXX': {title, type} }
-    rooms: [],
     people: [],
     current: null,                   // {id,title,type,key,is_lobby}
     messages: [],
@@ -36,7 +35,7 @@
     loadingMsg: false
   };
 
-  let roomsSig = '', peopleSig = '', chatSig = '';
+  let peopleSig = '', chatSig = '';
 
   const $ = (id) => document.getElementById(id);
   const el = {
@@ -52,7 +51,6 @@
     refreshPresenceBtn: $('refreshPresenceBtn'),
     roomTitleInput: $('roomTitleInput'), typeTags: $('typeTags'),
     ownerNameInput: $('ownerNameInput'), createRoomBtn: $('createRoomBtn'),
-    refreshRoomsBtn: $('refreshRoomsBtn'), roomList: $('roomList'),
     statusBar: $('statusBar'), statusDot: $('statusDot'), statusText: $('statusText'),
     backBtn: $('backBtn'), roomName: $('roomName'), roomType: $('roomType'),
     roomKeyBtn: $('roomKeyBtn'), roomKeyLine: $('roomKeyLine'), relayBtn: $('relayBtn'),
@@ -287,62 +285,12 @@
     const anchor = state.current && state.current.key ? state.current.key : state.lobbyKey;
     try {
       await checkin({ key: anchor });
-      const [roomsRes, peopleRes] = await Promise.all([
-        rpc('rooftop_rooms_list', { p_key: anchor }),
-        rpc('rooftop_presence_list', { p_key: anchor })
-      ]);
-      if (roomsRes && roomsRes.ok) renderRooms(roomsRes.rooms || [], force);
+      // 방 목록은 화면에 노출하지 않는다. 홈에서는 접속 현황만 갱신한다.
+      const peopleRes = await rpc('rooftop_presence_list', { p_key: anchor });
       if (peopleRes && peopleRes.ok) renderPresence(peopleRes.people || [], force);
     } catch (e) {
       setStatus(false);
     }
-  }
-
-  function renderRooms(rooms, force) {
-    state.rooms = rooms;
-    const sig = JSON.stringify(rooms);
-    if (!force && sig === roomsSig) return;   // 4초마다 같은 내용으로 다시 그려 탭을 잃지 않도록
-    roomsSig = sig;
-    const sorted = rooms.slice().sort((a, b) => {
-      if (a.is_lobby !== b.is_lobby) return a.is_lobby ? -1 : 1;
-      return new Date(b.last_active) - new Date(a.last_active);
-    });
-    if (!sorted.length) {
-      el.roomList.innerHTML = '<p class="muted pad">아직 방이 없어요. 첫 방을 만들어 봐!</p>';
-      return;
-    }
-    el.roomList.innerHTML = sorted.map((r) => {
-      const hasKey = r.is_lobby || Object.keys(state.keys).some(
-        (k) => state.keys[k].id != null && String(state.keys[k].id) === String(r.id)
-      );
-      const title = showTitle(r.title, r.is_lobby);
-      const preview = r.preview ? `${r.preview_sender || ''}: ${r.preview}` : '아직 대화가 없어요';
-      const action = r.is_lobby
-        ? '<span class="room-action locked" title="기본 방은 삭제할 수 없어요" aria-hidden="true">🔒</span>'
-        : hasKey
-          ? `<button type="button" class="room-action" data-del="${esc(r.id)}" data-title="${esc(title)}" aria-label="방 삭제">🗑️</button>`
-          : '<span class="room-action locked" title="입장 키가 있어야 삭제할 수 있어요" aria-hidden="true">🔒</span>';
-      return `
-        <div class="room ${r.is_lobby ? 'lobby' : ''}" data-room="${esc(r.id)}" role="button" tabindex="0">
-          <div class="room-main">
-            <div class="room-title">${esc(title)}</div>
-            <div class="room-sub">${esc(preview)}</div>
-            <div class="room-meta">
-              <span class="meta-chip">👥 ${r.member_count || 0}명</span>
-              <span class="meta-chip">💬 ${r.message_count || 0}개</span>
-              <span class="meta-chip">🕐 ${relTime(r.last_active)}</span>
-            </div>
-          </div>
-          ${action}
-        </div>`;
-    }).join('');
-  }
-
-  function onRoomListClick(ev) {
-    const del = ev.target.closest('[data-del]');
-    if (del) { ev.stopPropagation(); armDelete(del); return; }
-    const card = ev.target.closest('[data-room]');
-    if (card) openRoomById(card.getAttribute('data-room'));
   }
 
   function renderPresence(people, force) {
@@ -383,26 +331,6 @@
       (on.length ? on.map((p) => row(p, true)).join('') : '<p class="muted pad">지금은 아무도 없어요.</p>') +
       `<div class="presence-group"><i class="dot off"></i> 비접속 ${off.length}</div>` +
       (off.length ? off.map((p) => row(p, false)).join('') : '<p class="muted pad">없음</p>');
-  }
-
-  /* ---------- 방 열기 ---------- */
-  function keyForRoomId(id) {
-    const hit = Object.keys(state.keys).find((k) => String(state.keys[k].id) === String(id));
-    return hit || null;
-  }
-
-  async function openRoomById(id) {
-    if (state.current && String(state.current.id) === String(id)) return;
-    const room = state.rooms.find((r) => String(r.id) === String(id));
-    let key = null;
-    if (room && room.is_lobby) key = state.lobbyKey;
-    else key = keyForRoomId(id);
-    if (!key) {
-      toast('이 방은 입장 키가 필요해요. 키를 붙여넣고 「입장하기」를 눌러 주세요.');
-      el.keyInput.focus();
-      return;
-    }
-    await enterRoom({ key, id: room ? room.id : id, title: room ? room.title : '비밀방', type: room ? room.type : '', is_lobby: !!(room && room.is_lobby) });
   }
 
   async function enterRoom(room) {
@@ -549,45 +477,6 @@
     }
   }
 
-  let armedId = null, armedTimer = null, armedBtnNode = null;
-  function armDelete(btn) {
-    const id = btn.getAttribute('data-del');
-    if (armedId === id) { doDelete(btn); return; }
-    if (armedId) resetArmed();
-    armedId = id;
-    armedBtnNode = btn;
-    btn.classList.add('armed');
-    btn.textContent = '삭제?';
-    armedTimer = setTimeout(resetArmed, 5000);
-  }
-  function resetArmed() {
-    if (armedBtnNode) {
-      armedBtnNode.classList.remove('armed');
-      armedBtnNode.textContent = '🗑️';
-    }
-    armedBtnNode = null;
-    armedId = null;
-    clearTimeout(armedTimer);
-  }
-  async function doDelete(btn) {
-    const id = btn.getAttribute('data-del');
-    const key = keyForRoomId(id);
-    clearTimeout(armedTimer);
-    armedId = null;
-    armedBtnNode = null;
-    if (!key) { toast('이 방의 입장 키가 없어서 지울 수 없어요.'); return; }
-    try {
-      const res = await rpc('rooftop_room_delete', { p_key: key });
-      if (!res || !res.ok) throw new Error(res && res.error);
-      delete state.keys[key];
-      saveKeys();
-      toast('방을 지웠어요.');
-      await refreshHome();
-    } catch (e) {
-      toast('방을 지우지 못했어요.');
-    }
-  }
-
   /* ---------- 복사 문구 ---------- */
   function apiBase() { return state.cfg.supabaseUrl.replace(/\/$/, '') + '/rest/v1'; }
 
@@ -671,7 +560,7 @@
     el.home.hidden = false;
     el.roomKeyLine.textContent = 'ROOM-****';
     if (state.current) {
-      // 마지막으로 본 방을 기억해 두었다가 홈 목록에서 다시 들어갈 수 있게 키를 보관
+      // 마지막으로 본 방의 키를 보관해 두었다가 그 키로 다시 들어갈 수 있게 한다
       if (!state.current.is_lobby) {
         state.keys[state.current.key] = { id: state.current.id, title: state.current.title, type: state.current.type };
         saveKeys();
@@ -708,8 +597,6 @@
       if (state.presenceOpen) refreshHome(true);
     });
     el.refreshPresenceBtn.addEventListener('click', (e) => { e.stopPropagation(); refreshHome(true); });
-    el.refreshRoomsBtn.addEventListener('click', () => refreshHome(true));
-    el.roomList.addEventListener('click', onRoomListClick);
 
     el.typeTags.addEventListener('click', (e) => {
       const btn = e.target.closest('.tag');
